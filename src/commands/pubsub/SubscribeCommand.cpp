@@ -1,7 +1,8 @@
 #include "SubscribeCommand.h"
+#include <utility>
 
-SubscribeCommand::SubscribeCommand(const std::string& channel)
-    : channel(channel) {}
+SubscribeCommand::SubscribeCommand(std::string channel)
+    : channel(std::move(channel)) {}
 
 std::string SubscribeCommand::execute(CommandContext& ctx) {
     ctx.pubsub.subscribe(channel, ctx.clientSocket);

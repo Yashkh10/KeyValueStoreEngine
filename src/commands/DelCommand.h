@@ -7,6 +7,6 @@ private:
     std::string key;
 
 public:
-    DelCommand(const std::string& key);
+    DelCommand(std::string key);
     std::string execute(CommandContext& ctx) override;
 };

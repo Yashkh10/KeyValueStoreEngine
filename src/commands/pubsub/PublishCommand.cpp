@@ -1,6 +1,7 @@
 #include "PublishCommand.h"
+#include <utility>
 
-PublishCommand::PublishCommand(const std::string& channel,const std::string& message): channel(channel), message(message) {}
+PublishCommand::PublishCommand(std::string channel,std::string message): channel(std::move(channel)), message(std::move(message)) {}
 
 std::string PublishCommand::execute(CommandContext& ctx) {
     ctx.pubsub.publish(channel, message);

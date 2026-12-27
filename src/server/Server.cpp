@@ -5,6 +5,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 Server::Server(int port): port(port),serverSocket(INVALID_SOCKET){}
 
@@ -89,49 +90,68 @@ void Server::handleClientData(size_t i){
     SOCKET clientSocket = clients[i];
 
     char buffer[4096];
-    memset(buffer, 0, sizeof(buffer));
 
-    int bytes = recv(clientSocket, buffer, sizeof(buffer) - 1, 0);
+    int bytes = recv(clientSocket, buffer, sizeof(buffer), 0);
 
     if(bytes <= 0){
         disconnectClient(i);
         return;
     }
 
-    buffers[i].append(buffer, bytes);
+    std::string& clientBuf = buffers[i];
+    clientBuf.append(buffer, static_cast<size_t>(bytes));
 
-    while(true){
-        CommandData data;
+    size_t offset = 0;
+    std::string outBuffer;
+    outBuffer.reserve(256);
+    std::vector<std::string> tokens;
+    tokens.reserve(4);
+    CommandData data;
+    bool shouldDisconnect = false;
+
+    while(offset < clientBuf.size()){
+        data.operation.clear();
+        data.args.clear();
         bool hasCommand = false;
 
-        if(!buffers[i].empty() && buffers[i][0]=='*'){
+        if(clientBuf[offset] == '*'){
 
-            if(!RESPParser::hasCompleteMessage(buffers[i]))
+            size_t consumedBytes = 0;
+            RESPParser::ParseStatus status = RESPParser::parseFrameInto(clientBuf, offset, tokens, consumedBytes);
+
+            if(status == RESPParser::ParseStatus::Incomplete)
                 break;
 
-            std::vector<std::string> tokens =RESPParser::parse(buffers[i]);
-
-            if(tokens.empty())
+            if(status == RESPParser::ParseStatus::Error){
+                offset = clientBuf.size();
+                outBuffer.append("$15\r\nInvalid command\r\n");
                 break;
+            }
 
-            buffers[i].clear();
+            offset += consumedBytes;
 
-            data.operation = tokens[0];
+            if(status == RESPParser::ParseStatus::Empty || tokens.empty())
+                continue;
+
+            data.operation = std::move(tokens[0]);
             std::transform(data.operation.begin(),data.operation.end(),data.operation.begin(),[](unsigned char c){
                 return std::tolower(c);
             }
 );
-            data.args.assign(tokens.begin() + 1, tokens.end());
+            data.args.assign(
+                std::make_move_iterator(tokens.begin() + 1),
+                std::make_move_iterator(tokens.end())
+            );
             hasCommand = true;
         }
 
         else{
-            size_t pos = buffers[i].find('\n');
+            size_t pos = clientBuf.find('\n', offset);
             if(pos==std::string::npos)
                 break;
 
-            std::string input = buffers[i].substr(0, pos);
-            buffers[i].erase(0, pos + 1);
+            std::string input = clientBuf.substr(offset, pos - offset);
+            offset = pos + 1;
 
             input.erase(std::remove(input.begin(), input.end(), '\r'),input.end());
 
@@ -145,11 +165,11 @@ void Server::handleClientData(size_t i){
         if(!hasCommand)
             break;
 
-        std::cout << "OP: [" << data.operation << "]\n";
-        auto command = factory.createCommand(data);
+        // std::cout << "OP: [" << data.operation << "]\n";
+        auto command = factory.createCommand(std::move(data));
 
         if(!command){
-            sendResponse(clientSocket, "ERR unknown command");
+            outBuffer.append(RESPSerializer::bulkString("ERR unknown command"));
             continue;
         }
 
@@ -161,12 +181,49 @@ void Server::handleClientData(size_t i){
 
         std::string raw = command->execute(ctx);
 
-        sendResponse(clientSocket, raw);
+        if(raw=="OK"){
+            outBuffer.append("+OK\r\n");
+        }
+        else if(raw=="Data not found"){
+            outBuffer.append("$-1\r\n");
+        }
+        else if(raw=="Bye"){
+            outBuffer.append("+Bye\r\n");
+        }
+        else{
+            outBuffer.push_back('$');
+            outBuffer.append(std::to_string(raw.size()));
+            outBuffer.append("\r\n");
+            outBuffer.append(raw);
+            outBuffer.append("\r\n");
+        }
 
         if(data.operation=="quit"){
-            disconnectClient(i);
-            return;
+            shouldDisconnect = true;
+            break;
         }
+    }
+
+    if(offset >= clientBuf.size()){
+        clientBuf.clear();
+    }
+    else if(offset > 0){
+        clientBuf.erase(0, offset);
+    }
+
+    if(!outBuffer.empty()){
+        size_t sent = 0;
+        while(sent < outBuffer.size()){
+            int n = send(clientSocket, outBuffer.data() + sent, static_cast<int>(outBuffer.size() - sent), 0);
+            if(n <= 0){
+                break;
+            }
+            sent += static_cast<size_t>(n);
+        }
+    }
+
+    if(shouldDisconnect){
+        disconnectClient(i);
     }
 }
 
@@ -221,6 +278,9 @@ void Server::handleNewClient(){
         std::cout << "Accept failed\n";
         return;
     }
+
+    int nodelay = 1;
+    setsockopt(clientSocket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
 
     clients.push_back(clientSocket);
     buffers.push_back("");

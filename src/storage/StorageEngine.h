@@ -42,7 +42,7 @@ private:
 
 public:
 
-    StorageEngine();
+    explicit StorageEngine(const std::string& aofFilename = "data.aof");
 
     ~StorageEngine();
 

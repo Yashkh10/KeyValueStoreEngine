@@ -3,7 +3,6 @@
 #include <string>
 #include <vector>
 #include <fstream>
-#include <queue>
 #include <mutex>
 #include <thread>
 #include <condition_variable>
@@ -15,6 +14,7 @@ public:
     ~Persistence();
 
     void append(const std::string& command);
+    void append(std::string&& command);
     std::vector<std::string> load();
 
 private:
@@ -23,7 +23,7 @@ private:
     std::string filename;
     std::ofstream outFile;
 
-    std::queue<std::string> writeQueue;
+    std::vector<std::string> writeQueue;
 
     std::mutex queueMutex;
     std::condition_variable cv;

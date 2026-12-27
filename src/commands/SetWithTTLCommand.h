@@ -10,6 +10,6 @@ private:
     int ttlSeconds;
 
 public:
-    SetWithTTLCommand(const std::string& key,const std::string& value,int ttlSeconds);
+    SetWithTTLCommand(std::string key,std::string value,int ttlSeconds);
     std::string execute(CommandContext& ctx) override;
 };

@@ -8,6 +8,6 @@ private:
     std::string channel;
 
 public:
-    explicit SubscribeCommand(const std::string& channel);
+    explicit SubscribeCommand(std::string channel);
     std::string execute(CommandContext& ctx) override;
 };

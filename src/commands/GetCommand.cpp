@@ -1,6 +1,7 @@
 #include "GetCommand.h"
+#include <utility>
 
-GetCommand::GetCommand(const std::string& key): key(key) {}
+GetCommand::GetCommand(std::string key): key(std::move(key)) {}
 
 std::string GetCommand::execute(CommandContext& ctx) {
     return ctx.storage.get(key);

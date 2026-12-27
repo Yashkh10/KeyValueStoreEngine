@@ -24,16 +24,33 @@ Persistence::~Persistence(){
 }
 
 void Persistence::append(const std::string& command){
+    bool shouldNotify = false;
     {
         std::lock_guard<std::mutex> lock(queueMutex);
-        writeQueue.push(command);
+        shouldNotify = writeQueue.empty();
+        writeQueue.push_back(command);
     }
 
-    cv.notify_one();
+    if(shouldNotify)
+        cv.notify_one();
+}
+
+void Persistence::append(std::string&& command){
+    bool shouldNotify = false;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        shouldNotify = writeQueue.empty();
+        writeQueue.push_back(std::move(command));
+    }
+
+    if(shouldNotify)
+        cv.notify_one();
 }
 
 void Persistence::writerLoop(){
     std::vector<std::string> batch;
+    std::string writeBuffer;
+    writeBuffer.reserve(65536);
 
     while(running){
         {
@@ -49,44 +66,40 @@ void Persistence::writerLoop(){
                 }
             );
 
-            while(!writeQueue.empty()){
-                batch.push_back(
-                    std::move(writeQueue.front())
-                );
-                writeQueue.pop();
+            if(!writeQueue.empty()){
+                writeQueue.swap(batch);
             }
         }
 
         if(batch.empty())
             continue;
 
-        for(const auto& cmd : batch)
-        {
-            outFile << cmd << '\n';
+        writeBuffer.clear();
+        for(const auto& cmd : batch){
+            writeBuffer.append(cmd);
+            writeBuffer.push_back('\n');
         }
 
+        outFile.write(writeBuffer.data(), static_cast<std::streamsize>(writeBuffer.size()));
         outFile.flush();
 
         batch.clear();
     }
 
-    while(true){
-        std::string cmd;
-
-        {
-            std::lock_guard<std::mutex> lock(queueMutex);
-
-            if(writeQueue.empty())
-                break;
-
-            cmd = std::move(writeQueue.front());
-            writeQueue.pop();
-        }
-
-        outFile << cmd << '\n';
+    {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        writeQueue.swap(batch);
     }
 
-    outFile.flush();
+    if(!batch.empty()){
+        writeBuffer.clear();
+        for(const auto& cmd : batch){
+            writeBuffer.append(cmd);
+            writeBuffer.push_back('\n');
+        }
+        outFile.write(writeBuffer.data(), static_cast<std::streamsize>(writeBuffer.size()));
+        outFile.flush();
+    }
 }
 
 std::vector<std::string> Persistence::load(){

@@ -1,6 +1,7 @@
 #include "SetWithTTLCommand.h"
+#include <utility>
 
-SetWithTTLCommand::SetWithTTLCommand(const std::string& key,const std::string& value,int ttlSeconds): key(key),value(value),
+SetWithTTLCommand::SetWithTTLCommand(std::string key,std::string value,int ttlSeconds): key(std::move(key)),value(std::move(value)),
 ttlSeconds(ttlSeconds){}
 
 std::string SetWithTTLCommand::execute(CommandContext& ctx){

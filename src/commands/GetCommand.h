@@ -7,6 +7,6 @@ private:
     std::string key;
 
 public:
-    GetCommand(const std::string& key);
+    GetCommand(std::string key);
     std::string execute(CommandContext& ctx) override;
 };

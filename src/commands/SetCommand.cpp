@@ -1,6 +1,7 @@
 #include "SetCommand.h"
+#include <utility>
 
-SetCommand::SetCommand(const std::string& key, const std::string& value): key(key), value(value) {}
+SetCommand::SetCommand(std::string key, std::string value): key(std::move(key)), value(std::move(value)) {}
 
 std::string SetCommand::execute(CommandContext& ctx){
     ctx.storage.set(key, value);

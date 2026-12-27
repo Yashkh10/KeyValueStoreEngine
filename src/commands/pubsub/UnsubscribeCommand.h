@@ -8,6 +8,6 @@ private:
     std::string channel;
 
 public:
-    explicit UnsubscribeCommand(const std::string& channel);
+    explicit UnsubscribeCommand(std::string channel);
     std::string execute(CommandContext& ctx) override;
 };

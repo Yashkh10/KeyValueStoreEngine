@@ -1,6 +1,7 @@
 #include "DelCommand.h"
+#include <utility>
 
-DelCommand::DelCommand(const std::string& key): key(key) {}
+DelCommand::DelCommand(std::string key): key(std::move(key)) {}
 
 std::string DelCommand::execute(CommandContext& ctx) {
     bool deleted = ctx.storage.del(key);

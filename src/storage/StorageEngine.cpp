@@ -1,7 +1,36 @@
 #include "StorageEngine.h"
+#include <cctype>
+#include <limits>
 #include <sstream>
 
-StorageEngine::StorageEngine(): persistence("data.aof"){
+namespace {
+
+bool parsePositiveMillis(const std::string& raw, long long& out){
+    if(raw.empty()){
+        return false;
+    }
+
+    long long value = 0;
+    constexpr long long kMaxLL = (std::numeric_limits<long long>::max)();
+    for(unsigned char ch : raw){
+        if(!std::isdigit(ch)){
+            return false;
+        }
+        long long digit = static_cast<long long>(ch - '0');
+        if(value > (kMaxLL - digit) / 10){
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+
+    out = value;
+    return true;
+}
+
+} // namespace
+
+StorageEngine::StorageEngine(const std::string& aofFilename): persistence(aofFilename){
+    store.reserve(1024);
     recover();
     cleanerThread = std::thread(&StorageEngine::cleanupLoop,this);
 }
@@ -19,9 +48,19 @@ void StorageEngine::set(const std::string& key,const std::string& value){
     {
         std::lock_guard<std::mutex> lock(mtx);
         version = nextVersion++;
-        store[key] ={value,{},false,version};
+        auto& entry = store[key];
+        entry.value = value;
+        entry.hasExpiry = false;
+        entry.version = version;
     }
-    persistence.append("set " + key + " " + value);
+
+    std::string record;
+    record.reserve(5 + key.size() + value.size());
+    record.append("set ");
+    record.append(key);
+    record.push_back(' ');
+    record.append(value);
+    persistence.append(std::move(record));
 }
 
 void StorageEngine::setWithTTL(const std::string& key,const std::string& value,int ttlSeconds){
@@ -42,7 +81,16 @@ void StorageEngine::setWithTTL(const std::string& key,const std::string& value,i
         ).count();
     }
 
-    persistence.append("setex "+ key+ " "+ std::to_string(expiryMillis)+ " "+ value);
+    std::string ts = std::to_string(expiryMillis);
+    std::string record;
+    record.reserve(8 + key.size() + ts.size() + value.size());
+    record.append("setex ");
+    record.append(key);
+    record.push_back(' ');
+    record.append(ts);
+    record.push_back(' ');
+    record.append(value);
+    persistence.append(std::move(record));
     cv.notify_one();
 }
 
@@ -74,7 +122,11 @@ bool StorageEngine::del(const std::string& key){
     }
 
     if(deleted){
-        persistence.append("del " + key);
+        std::string record;
+        record.reserve(4 + key.size());
+        record.append("del ");
+        record.append(key);
+        persistence.append(std::move(record));
     }
 
     return deleted;
@@ -133,14 +185,20 @@ void StorageEngine::recover(){
     for(const auto& command : commands){
         std::stringstream ss(command);
         std::string operation;
-        ss>>operation;
+        if(!(ss>>operation)){
+            continue;
+        }
 
         if(operation=="set"){
             std::string key;
             std::string value;
 
-            ss>>key;
-            std::getline(ss,value);
+            if(!(ss>>key)){
+                continue;
+            }
+            if(!std::getline(ss,value)){
+                continue;
+            }
 
             if(!value.empty() && value[0]==' '){
                 value.erase(0,1);
@@ -152,26 +210,43 @@ void StorageEngine::recover(){
         }
         else if(operation=="setex"){
             std::string key;
-            long long expiryMillis;
+            std::string expiryRaw;
+            long long expiryMillis = 0;
 
-            ss>>key;
-            ss>>expiryMillis;
+            if(!(ss>>key>>expiryRaw)){
+                continue;
+            }
+            if(!parsePositiveMillis(expiryRaw, expiryMillis)){
+                continue;
+            }
 
             std::string value;
-            std::getline(ss,value);
+            if(!std::getline(ss,value)){
+                continue;
+            }
             if(!value.empty() && value[0]==' '){
                 value.erase(0,1);
             }
 
-            auto expirySystem =std::chrono::system_clock::time_point{} + std::chrono::milliseconds(expiryMillis);
-            auto nowSystem = std::chrono::system_clock::now();
+            auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()
+            ).count();
 
-            if(expirySystem<=nowSystem){
+            if(expiryMillis <= nowMs){
                 continue;
             }
 
-            auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(expirySystem-nowSystem);
-            auto expirySteady = std::chrono::steady_clock::now() + remaining;
+            long long remainingMs = expiryMillis - nowMs;
+            auto nowSteady = std::chrono::steady_clock::now();
+            auto maxRemainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                (std::chrono::steady_clock::time_point::max)() - nowSteady
+            ).count();
+
+            if(remainingMs > maxRemainingMs){
+                continue;
+            }
+
+            auto expirySteady = nowSteady + std::chrono::milliseconds(remainingMs);
             uint64_t version = nextVersion++;
 
             store[key] = {value,expirySteady,true,version};
@@ -179,7 +254,9 @@ void StorageEngine::recover(){
         }
         else if(operation=="del"){
             std::string key;
-            ss>>key;
+            if(!(ss>>key)){
+                continue;
+            }
             store.erase(key);
         }
     }

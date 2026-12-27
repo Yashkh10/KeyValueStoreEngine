@@ -9,6 +9,6 @@ private:
     std::string message;
 
 public:
-    PublishCommand(const std::string& channel,const std::string& message);
+    PublishCommand(std::string channel,std::string message);
     std::string execute(CommandContext& ctx) override;
 };

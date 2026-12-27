@@ -8,7 +8,7 @@ private:
     std::string key;
 
 public:
-    explicit TTLCommand(const std::string& key);
+    explicit TTLCommand(std::string key);
 
     std::string execute(CommandContext& ctx) override;
 };
